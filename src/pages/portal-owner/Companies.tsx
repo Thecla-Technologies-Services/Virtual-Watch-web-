@@ -1,144 +1,114 @@
-import { useMemo, useRef, useState } from "react";
+import { useRef, useState } from "react";
 import { useNavigate } from "react-router-dom";
 import { Breadcrumb } from "@/components/layout/Breadcrumb";
+import { Modal } from "@/components/ui/Modal";
 import { Dropdown, DropdownItem } from "@/components/ui/Dropdown";
+import { Search, Download, Upload, Plus, Copy, MoreVertical, Loader2 } from "lucide-react";
 import {
-  Search,
-  Download,
-  Upload,
-  Plus,
-  Copy,
-  MoreVertical,
-  CheckCircle2,
-} from "lucide-react";
-import {
-  INITIAL_COMPANIES,
-  type Company,
-  type CompanyStatus,
-  type SubscriptionPlanId,
-} from "@/components/portal-owner/companies/types";
-import {
-  AddCompanyModal,
+  STATUS_DOT,
+  canReinstate,
+  createRequestFromForm,
+  formFromCompany,
+  updateRequestFromForm,
   type CompanyFormData,
-} from "@/components/portal-owner/companies/AddCompanyModal";
+  type CompanyRef,
+  type CompanyStatus,
+} from "@/components/portal-owner/companies/types";
+import { AddCompanyModal } from "@/components/portal-owner/companies/AddCompanyModal";
 import { CompanyCreatedModal } from "@/components/portal-owner/companies/CompanyCreatedModal";
 import { CompanyInvoiceModal } from "@/components/portal-owner/companies/CompanyInvoiceModal";
-import { ViewCompanyDetailsModal } from "@/components/portal-owner/companies/ViewCompanyDetailsModal";
 import { SuspendCompanyModal } from "@/components/portal-owner/companies/SuspendCompanyModal";
+import { ErrorBlock, LoadingBlock, Pagination } from "@/components/portal-owner/shared/QueryState";
+import { errorMessage } from "@/lib/errors";
+import { Toast } from "@/components/portal-owner/shared/Toast";
+import { useToast } from "@/hooks/useToast";
+import {
+  useCompanies,
+  useCompany,
+  useCreateCompany,
+  useImportCompanies,
+  useReactivateCompany,
+  useResetCompanyAdminPassword,
+  useSuspendCompany,
+  useUpdateCompany,
+} from "@/hooks/portal-owner/useCompanies";
+import { useDebouncedValue } from "@/hooks/useDebouncedValue";
+import { portalOwnerService } from "@/services/portal-owner";
+import type {
+  PortalOwnerCompanyCreatedResponseDto,
+  PortalOwnerCompanyListItemDto,
+  PortalOwnerCompanyStatusCountsDto,
+  SuspensionReason,
+} from "@/services/portal-owner";
+import { formatDate, formatRelative, orDash } from "@/lib/format";
 
-const STATUS_TABS: ("All" | CompanyStatus)[] = [
-  "All",
-  "Active",
-  "Trial",
-  "Suspended",
-  "Expired",
-];
+type StatusTab = "All" | CompanyStatus;
 
-const STATUS_DOT: Record<CompanyStatus, string> = {
-  Active: "bg-[#22C55E]",
-  Trial: "bg-[#7C69EF]",
-  Suspended: "bg-[#FFA940]",
-  Expired: "bg-[#FF0E0E]",
+const STATUS_TABS: StatusTab[] = ["All", "Active", "Trial", "Suspended", "Expired", "Inactive"];
+
+const TAB_COUNT_KEY: Record<StatusTab, keyof PortalOwnerCompanyStatusCountsDto> = {
+  All: "all",
+  Active: "active",
+  Trial: "trial",
+  Suspended: "suspended",
+  Expired: "expired",
+  Inactive: "inactive",
 };
 
-const PLAN_LABEL: Record<SubscriptionPlanId, string> = {
-  free_trial: "Free trial",
-  starter: "Starter",
-  growth: "Professional",
-  business: "Business",
-  enterprise: "Enterprise",
-};
+const PAGE_SIZE = 8;
 
-function generateTempPassword(): string {
-  const chars =
-    "ABCDEFGHJKLMNPQRSTUVWXYZabcdefghijkmnopqrstuvwxyz23456789";
-  let result = "";
-  for (let i = 0; i < 10; i++) {
-    result += chars.charAt(Math.floor(Math.random() * chars.length));
-  }
-  return result;
-}
-
-function generateCompanyCode(): string {
-  const chars = "ABCDEFGHJKLMNPQRSTUVWXYZ0123456789";
-  let result = "VW";
-  for (let i = 0; i < 10; i++) {
-    result += chars.charAt(Math.floor(Math.random() * chars.length));
-  }
-  return result;
-}
+const refOf = (c: PortalOwnerCompanyListItemDto): CompanyRef => ({
+  id: c.companyId ?? "",
+  name: c.companyName ?? "this company",
+});
 
 export default function Companies() {
   const navigate = useNavigate();
-  const [companies, setCompanies] = useState<Company[]>(INITIAL_COMPANIES);
-  const [activeTab, setActiveTab] = useState<"All" | CompanyStatus>("All");
-  const [searchQuery, setSearchQuery] = useState("");
-  const [selectedIds, setSelectedIds] = useState<string[]>([]);
-  const [currentPage, setCurrentPage] = useState(1);
-  const [toastMessage, setToastMessage] = useState<string | null>(null);
-  const pageSize = 8;
+  const { toast, showToast } = useToast();
 
-  // Modal states
-  const [isAddEditOpen, setIsAddEditOpen] = useState(false);
-  const [editingCompany, setEditingCompany] = useState<Company | null>(null);
-  const [createdCompany, setCreatedCompany] = useState<Company | null>(null);
-  const [tempPassword, setTempPassword] = useState("Q2m9sS6wYR");
-  const [invoiceCompany, setInvoiceCompany] = useState<Company | null>(null);
-  const [viewCompany, setViewCompany] = useState<Company | null>(null);
-  const [suspendCompany, setSuspendCompany] = useState<Company | null>(null);
+  const [activeTab, setActiveTab] = useState<StatusTab>("All");
+  const [searchQuery, setSearchQuery] = useState("");
+  const search = useDebouncedValue(searchQuery.trim());
+  const [currentPage, setCurrentPage] = useState(1);
+  const [selectedIds, setSelectedIds] = useState<string[]>([]);
+
+  // Modal state
+  const [isAddOpen, setIsAddOpen] = useState(false);
+  const [editingId, setEditingId] = useState<string | null>(null);
+  const [createdCompany, setCreatedCompany] = useState<PortalOwnerCompanyCreatedResponseDto | null>(null);
+  const [invoiceTarget, setInvoiceTarget] = useState<{ companyId: string; invoiceId?: string } | null>(null);
+  const [suspendTarget, setSuspendTarget] = useState<CompanyRef | null>(null);
+  const [isExporting, setIsExporting] = useState(false);
 
   const fileInputRef = useRef<HTMLInputElement>(null);
 
-  const showToast = (msg: string) => {
-    setToastMessage(msg);
-    setTimeout(() => setToastMessage(null), 3000);
+  const listParams = {
+    status: activeTab === "All" ? undefined : activeTab,
+    search: search || undefined,
+    page: currentPage,
+    pageSize: PAGE_SIZE,
   };
+  const companiesQuery = useCompanies(listParams);
+  const list = companiesQuery.data;
+  const companies = list?.items ?? [];
 
-  const filteredCompanies = useMemo(() => {
-    return companies.filter((c) => {
-      const matchesTab = activeTab === "All" || c.status === activeTab;
-      const q = searchQuery.trim().toLowerCase();
-      const matchesSearch =
-        !q ||
-        c.name.toLowerCase().includes(q) ||
-        c.workspace.toLowerCase().includes(q) ||
-        c.companyCode.toLowerCase().includes(q) ||
-        c.plan.toLowerCase().includes(q);
-      return matchesTab && matchesSearch;
-    });
-  }, [companies, activeTab, searchQuery]);
+  const editingQuery = useCompany(editingId ?? undefined);
+  const createCompany = useCreateCompany();
+  const updateCompany = useUpdateCompany();
+  const suspendCompany = useSuspendCompany();
+  const reactivateCompany = useReactivateCompany();
+  const resetPassword = useResetCompanyAdminPassword();
+  const importCompanies = useImportCompanies();
 
-  const totalPages = Math.max(1, Math.ceil(filteredCompanies.length / pageSize));
-  const safePage = Math.min(currentPage, totalPages);
-  const paginatedCompanies = filteredCompanies.slice(
-    (safePage - 1) * pageSize,
-    safePage * pageSize
-  );
-
-  const startEntry =
-    filteredCompanies.length === 0 ? 0 : (safePage - 1) * pageSize + 1;
-  const endEntry = Math.min(safePage * pageSize, filteredCompanies.length);
-
-  const allSelected =
-    paginatedCompanies.length > 0 &&
-    paginatedCompanies.every((c) => selectedIds.includes(c.id));
+  const allSelected = companies.length > 0 && companies.every((c) => selectedIds.includes(c.companyId ?? ""));
 
   const toggleAll = () => {
-    if (allSelected) {
-      setSelectedIds((prev) =>
-        prev.filter((id) => !paginatedCompanies.some((c) => c.id === id))
-      );
-    } else {
-      const next = new Set(selectedIds);
-      paginatedCompanies.forEach((c) => next.add(c.id));
-      setSelectedIds(Array.from(next));
-    }
+    const ids = companies.map((c) => c.companyId ?? "");
+    setSelectedIds((prev) => (allSelected ? prev.filter((id) => !ids.includes(id)) : [...new Set([...prev, ...ids])]));
   };
 
   const toggleRow = (id: string) => {
-    setSelectedIds((prev) =>
-      prev.includes(id) ? prev.filter((item) => item !== id) : [...prev, id]
-    );
+    setSelectedIds((prev) => (prev.includes(id) ? prev.filter((item) => item !== id) : [...prev, id]));
   };
 
   const handleCopyId = (code: string) => {
@@ -146,154 +116,113 @@ export default function Companies() {
     showToast(`Copied ID ${code} to clipboard`);
   };
 
+  const closeAddEdit = () => {
+    setIsAddOpen(false);
+    setEditingId(null);
+    createCompany.reset();
+    updateCompany.reset();
+  };
+
   const handleAddOrEditSubmit = (form: CompanyFormData) => {
-    if (editingCompany) {
-      setCompanies((prev) =>
-        prev.map((c) =>
-          c.id === editingCompany.id
-            ? {
-                ...c,
-                name: form.name,
-                workspace: form.workspace,
-                registrationNumber: form.registrationNumber,
-                industry: form.industry || c.industry,
-                contactEmail: form.contactEmail,
-                contactPhone: form.contactPhone,
-                address1: form.address1,
-                address2: form.address2,
-                postcode: form.postcode,
-                adminName: form.adminName,
-                adminEmail: form.adminEmail,
-                adminPhone: form.adminPhone,
-                adminRole: form.adminRole || c.adminRole,
-                planId: form.planId,
-                plan: PLAN_LABEL[form.planId],
-              }
-            : c
-        )
+    if (editingId) {
+      updateCompany.mutate(
+        { companyId: editingId, body: updateRequestFromForm(form) },
+        {
+          onSuccess: (c) => {
+            closeAddEdit();
+            showToast(`Updated ${c.companyName ?? form.name}`);
+          },
+        },
       );
-      setIsAddEditOpen(false);
-      setEditingCompany(null);
-      showToast(`Updated ${form.name}`);
       return;
     }
-
-    const newCompany: Company = {
-      id: String(Date.now()),
-      companyCode: generateCompanyCode(),
-      name: form.name,
-      workspace: form.workspace,
-      plan: PLAN_LABEL[form.planId],
-      planId: form.planId,
-      users: 1,
-      activeUsers: 1,
-      disabledUsers: 0,
-      status: form.planId === "free_trial" ? "Trial" : "Active",
-      lastLogin: "Just now",
-      registered: new Date().toLocaleDateString("en-US", {
-        month: "short",
-        day: "numeric",
-        year: "numeric",
-      }),
-      industry: form.industry || "Healthcare",
-      registrationNumber: form.registrationNumber || "REG-2024-NEW",
-      contactEmail: form.contactEmail,
-      contactPhone: form.contactPhone,
-      address1: form.address1 || "12 Innovation Drive",
-      address2: form.address2,
-      postcode: form.postcode,
-      adminName: form.adminName,
-      adminEmail: form.adminEmail,
-      adminPhone: form.adminPhone,
-      adminRole: form.adminRole || "Admin",
-    };
-
-    setCompanies((prev) => [newCompany, ...prev]);
-    setIsAddEditOpen(false);
-    setTempPassword(generateTempPassword());
-    setCreatedCompany(newCompany);
+    createCompany.mutate(createRequestFromForm(form), {
+      onSuccess: (created) => {
+        closeAddEdit();
+        setCreatedCompany(created);
+      },
+    });
   };
 
-  const handleConfirmSuspend = (companyId: string) => {
-    setCompanies((prev) =>
-      prev.map((c) =>
-        c.id === companyId ? { ...c, status: "Suspended" } : c
-      )
+  const handleConfirmSuspend = (companyId: string, reason: SuspensionReason, notes: string) => {
+    suspendCompany.mutate(
+      { companyId, body: { reason, notes: notes || null } },
+      {
+        onSuccess: (c) => {
+          setSuspendTarget(null);
+          showToast(`${c.companyName ?? "Company"} has been suspended`);
+        },
+        onError: (err) => showToast(errorMessage(err, "Couldn't suspend the company"), "error"),
+      },
     );
-    const target = companies.find((c) => c.id === companyId);
-    setSuspendCompany(null);
-    if (target) {
-      showToast(`${target.name} has been suspended`);
+  };
+
+  const handleReinstate = (company: PortalOwnerCompanyListItemDto) => {
+    if (!company.companyId) return;
+    reactivateCompany.mutate(company.companyId, {
+      onSuccess: () => showToast(`${company.companyName} has been reinstated`),
+      onError: (err) => showToast(errorMessage(err, "Couldn't reinstate the company"), "error"),
+    });
+  };
+
+  const handleResetPassword = (company: PortalOwnerCompanyListItemDto) => {
+    if (!company.companyId) return;
+    resetPassword.mutate(company.companyId, {
+      onSuccess: (msg) =>
+        showToast(typeof msg === "string" && msg ? msg : `Password reset link sent to the ${company.companyName} admin`),
+      onError: (err) => showToast(errorMessage(err, "Couldn't send the reset link"), "error"),
+    });
+  };
+
+  const handleExportCsv = async () => {
+    setIsExporting(true);
+    try {
+      await portalOwnerService.companies.export({ status: listParams.status, search: listParams.search });
+      showToast("Exported companies.csv");
+    } catch (err) {
+      showToast(errorMessage(err, "Export failed"), "error");
+    } finally {
+      setIsExporting(false);
     }
-  };
-
-  const handleReinstate = (company: Company) => {
-    setCompanies((prev) =>
-      prev.map((c) =>
-        c.id === company.id ? { ...c, status: "Active" } : c
-      )
-    );
-    showToast(`${company.name} has been reinstated`);
-  };
-
-  const handleResetPassword = (company: Company) => {
-    showToast(`Password reset link sent to ${company.adminEmail}`);
-  };
-
-  const handleExportCsv = () => {
-    const headers = [
-      "Company",
-      "Company ID",
-      "Workspace",
-      "Plan",
-      "Users",
-      "Status",
-      "Last Login",
-      "Registered",
-    ];
-    const rows = filteredCompanies.map((c) => [
-      `"${c.name}"`,
-      c.companyCode,
-      c.workspace,
-      c.plan,
-      c.users,
-      c.status,
-      `"${c.lastLogin}"`,
-      `"${c.registered}"`,
-    ]);
-    const csv = [headers.join(","), ...rows.map((r) => r.join(","))].join("\n");
-    const blob = new Blob([csv], { type: "text/csv;charset=utf-8;" });
-    const url = URL.createObjectURL(blob);
-    const link = document.createElement("a");
-    link.href = url;
-    link.download = "companies.csv";
-    link.click();
-    URL.revokeObjectURL(url);
-    showToast("Exported companies.csv");
   };
 
   const handleImportFile = (e: React.ChangeEvent<HTMLInputElement>) => {
     const file = e.target.files?.[0];
-    if (file) {
-      showToast(`Imported ${file.name}`);
-      e.target.value = "";
+    e.target.value = "";
+    if (!file) return;
+    importCompanies.mutate(file, {
+      onSuccess: (r) => {
+        const failed = r.failedCount ?? 0;
+        const firstError = r.rowErrors?.[0];
+        showToast(
+          failed === 0
+            ? `Imported ${r.succeededCount ?? 0} ${r.succeededCount === 1 ? "company" : "companies"}`
+            : `Imported ${r.succeededCount ?? 0} of ${r.totalRows ?? 0}. ${failed} failed${
+                firstError ? ` (row ${firstError.rowNumber}: ${firstError.error})` : ""
+              }`,
+          failed === 0 ? "success" : "error",
+        );
+      },
+      onError: (err) => showToast(errorMessage(err, "Import failed"), "error"),
+    });
+  };
+
+  const handleDownloadSample = async () => {
+    try {
+      await portalOwnerService.companies.downloadImportSample();
+    } catch (err) {
+      showToast(errorMessage(err, "Couldn't download the sample CSV"), "error");
     }
   };
 
+  const submitError = createCompany.error ?? updateCompany.error;
+  const isEditLoading = Boolean(editingId) && editingQuery.isLoading;
+
   return (
     <div className="animate-fade-in duration-300 space-y-5 pb-8">
-      <Breadcrumb
-        pageTitle="COMPANIES"
-        subtext="Manage all customer workspaces"
-        activePage="Companies"
-      />
+      <Breadcrumb pageTitle="COMPANIES" subtext="Manage all customer workspaces" activePage="Companies" />
 
-      {toastMessage && (
-        <div className="fixed bottom-6 right-6 z-50 flex items-center gap-2 rounded-full bg-slate-900 px-4 py-2.5 text-[12.5px] font-semibold text-white shadow-lg">
-          <CheckCircle2 size={15} className="text-[#22C55E]" />
-          <span>{toastMessage}</span>
-        </div>
-      )}
+      <Toast toast={toast} />
 
       {/* Main White Card */}
       <div className="bg-white rounded-2xl p-6  border border-slate-100/80">
@@ -301,6 +230,7 @@ export default function Companies() {
         <div className="flex items-center gap-1 border-b border-slate-100 pb-0 mb-5 overflow-x-auto">
           {STATUS_TABS.map((tab) => {
             const isActive = activeTab === tab;
+            const count = list?.statusCounts?.[TAB_COUNT_KEY[tab]];
             return (
               <button
                 key={tab}
@@ -316,6 +246,11 @@ export default function Companies() {
                 }`}
               >
                 {tab}
+                {count !== undefined && (
+                  <span className={`ml-1.5 text-[11px] ${isActive ? "text-[#37AADF]/70" : "text-slate-300"}`}>
+                    {count}
+                  </span>
+                )}
               </button>
             );
           })}
@@ -341,36 +276,36 @@ export default function Companies() {
           </div>
 
           <div className="flex items-center gap-2.5 flex-wrap">
-            <input
-              ref={fileInputRef}
-              type="file"
-              accept=".csv,.json"
-              onChange={handleImportFile}
-              className="hidden"
-            />
-            <button
-              type="button"
-              onClick={() => fileInputRef.current?.click()}
-              className="inline-flex items-center gap-2 rounded-full bg-[#F4F6F9] hover:bg-slate-200/70 px-4 py-2 text-[13px] font-semibold text-slate-700 transition-colors cursor-pointer"
+            <input ref={fileInputRef} type="file" accept=".csv" onChange={handleImportFile} className="hidden" />
+            <Dropdown
+              align="right"
+              menuClassName="w-48 shadow-lg border border-slate-100"
+              trigger={
+                <span className="inline-flex items-center gap-2 rounded-full bg-[#F4F6F9] hover:bg-slate-200/70 px-4 py-2 text-[13px] font-semibold text-slate-700 transition-colors cursor-pointer">
+                  {importCompanies.isPending ? <Loader2 size={14} className="animate-spin" /> : <Download size={14} />}
+                  <span>Import</span>
+                </span>
+              }
             >
-              <Download size={14} />
-              <span>Import</span>
-            </button>
+              <DropdownItem onClick={() => fileInputRef.current?.click()}>Upload CSV…</DropdownItem>
+              <DropdownItem onClick={handleDownloadSample}>Download sample CSV</DropdownItem>
+            </Dropdown>
 
             <button
               type="button"
               onClick={handleExportCsv}
-              className="inline-flex items-center gap-2 rounded-full bg-[#F4F6F9] hover:bg-slate-200/70 px-4 py-2 text-[13px] font-semibold text-slate-700 transition-colors cursor-pointer"
+              disabled={isExporting}
+              className="inline-flex items-center gap-2 rounded-full bg-[#F4F6F9] hover:bg-slate-200/70 disabled:opacity-60 px-4 py-2 text-[13px] font-semibold text-slate-700 transition-colors cursor-pointer"
             >
-              <Upload size={14} />
+              {isExporting ? <Loader2 size={14} className="animate-spin" /> : <Upload size={14} />}
               <span>Export</span>
             </button>
 
             <button
               type="button"
               onClick={() => {
-                setEditingCompany(null);
-                setIsAddEditOpen(true);
+                setEditingId(null);
+                setIsAddOpen(true);
               }}
               className="inline-flex items-center gap-2 rounded-full bg-[#37AADF] hover:bg-[#2F99CA] px-5 py-2 text-[13px] font-semibold text-white transition-colors shadow-xs cursor-pointer"
             >
@@ -383,256 +318,213 @@ export default function Companies() {
         </div>
 
         {/* Companies Table */}
-        <div className="overflow-x-auto">
-          <table className="w-full text-[13px] border-collapse">
-            <thead>
-              <tr className="border-b border-slate-100">
-                <th className="py-3.5 pr-4 w-10 text-left">
-                  <input
-                    type="checkbox"
-                    checked={allSelected}
-                    onChange={toggleAll}
-                    aria-label="Select all companies"
-                    className="h-4 w-4 rounded border-slate-200 accent-[#37AADF] cursor-pointer"
-                  />
-                </th>
-                <th className="py-3.5 pr-4 text-left font-semibold text-slate-700">
-                  Company
-                </th>
-                <th className="py-3.5 pr-4 text-left font-semibold text-slate-700">
-                  Workspace
-                </th>
-                <th className="py-3.5 pr-4 text-left font-semibold text-slate-700">
-                  Plan
-                </th>
-                <th className="py-3.5 pr-4 text-left font-semibold text-slate-700">
-                  Users
-                </th>
-                <th className="py-3.5 pr-4 text-left font-semibold text-slate-700">
-                  Status
-                </th>
-                <th className="py-3.5 pr-4 text-left font-semibold text-slate-700">
-                  Last Login
-                </th>
-                <th className="py-3.5 pr-4 text-left font-semibold text-slate-700">
-                  Registered
-                </th>
-                <th className="py-3.5 w-12 text-right" />
-              </tr>
-            </thead>
-            <tbody className="divide-y divide-slate-100/80">
-              {paginatedCompanies.length === 0 ? (
-                <tr>
-                  <td
-                    colSpan={9}
-                    className="py-10 text-center text-slate-400 font-medium"
-                  >
-                    No companies found matching your filters.
-                  </td>
-                </tr>
-              ) : (
-                paginatedCompanies.map((company) => (
-                  <tr
-                    key={company.id}
-                    className="hover:bg-slate-50/60 transition-colors"
-                  >
-                    <td className="py-4 pr-4">
+        {companiesQuery.isLoading ? (
+          <LoadingBlock label="Loading companies…" />
+        ) : companiesQuery.isError ? (
+          <ErrorBlock error={companiesQuery.error} onRetry={() => companiesQuery.refetch()} />
+        ) : (
+          <>
+            <div className={`overflow-x-auto transition-opacity ${companiesQuery.isPlaceholderData ? "opacity-60" : ""}`}>
+              <table className="w-full text-[13px] border-collapse">
+                <thead>
+                  <tr className="border-b border-slate-100">
+                    <th className="py-3.5 pr-4 w-10 text-left">
                       <input
                         type="checkbox"
-                        checked={selectedIds.includes(company.id)}
-                        onChange={() => toggleRow(company.id)}
-                        aria-label={`Select ${company.name}`}
+                        checked={allSelected}
+                        onChange={toggleAll}
+                        aria-label="Select all companies"
                         className="h-4 w-4 rounded border-slate-200 accent-[#37AADF] cursor-pointer"
                       />
-                    </td>
-                    <td className="py-4 pr-4">
-                      <div className="font-semibold text-slate-700">
-                        {company.name}
-                      </div>
-                      <div className="flex items-center gap-1.5 text-[11px] text-slate-400 mt-0.5">
-                        <span>ID: {company.companyCode}</span>
-                        <button
-                          type="button"
-                          onClick={() => handleCopyId(company.companyCode)}
-                          className="text-[#37AADF] hover:opacity-80 cursor-pointer"
-                          title="Copy Company ID"
-                        >
-                          <Copy size={11} />
-                        </button>
-                      </div>
-                    </td>
-                    <td className="py-4 pr-4 text-slate-600">
-                      {company.workspace}
-                    </td>
-                    <td className="py-4 pr-4 text-slate-600">{company.plan}</td>
-                    <td className="py-4 pr-4 text-slate-600">
-                      {company.users}
-                    </td>
-                    <td className="py-4 pr-4">
-                      <div className="inline-flex items-center gap-2">
-                        <span
-                          className={`h-2 w-2 rounded-full ${
-                            STATUS_DOT[company.status]
-                          }`}
-                        />
-                        <span className="text-slate-600 font-medium">
-                          {company.status}
-                        </span>
-                      </div>
-                    </td>
-                    <td className="py-4 pr-4 text-slate-500">
-                      {company.lastLogin}
-                    </td>
-                    <td className="py-4 pr-4 text-slate-500">
-                      {company.registered}
-                    </td>
-                    <td className="py-4 text-right">
-                      <Dropdown
-                        align="right"
-                        menuClassName="w-44 shadow-lg border border-slate-100"
-                        trigger={
-                          <button
-                            type="button"
-                            className="h-8 w-8 rounded-full bg-[#F4F6F9] hover:bg-slate-200/70 flex items-center justify-center text-slate-500 transition-colors cursor-pointer ml-auto"
-                            aria-label={`Actions for ${company.name}`}
-                          >
-                            <MoreVertical size={15} />
-                          </button>
-                        }
-                      >
-                        <DropdownItem
-                          onClick={() => {
-                            setEditingCompany(company);
-                            setIsAddEditOpen(true);
-                          }}
-                        >
-                          Edit
-                        </DropdownItem>
-                        <DropdownItem
-                          onClick={() =>
-                            navigate(`/portal-owner/companies/${company.id}`, {
-                              state: { company },
-                            })
-                          }
-                        >
-                          View details
-                        </DropdownItem>
-                        {company.status === "Suspended" ||
-                        company.status === "Expired" ? (
-                          <DropdownItem
-                            onClick={() => handleReinstate(company)}
-                          >
-                            Reinstate
-                          </DropdownItem>
-                        ) : (
-                          <DropdownItem
-                            onClick={() => setSuspendCompany(company)}
-                          >
-                            Suspend
-                          </DropdownItem>
-                        )}
-                        <DropdownItem
-                          onClick={() => handleResetPassword(company)}
-                        >
-                          Reset password
-                        </DropdownItem>
-                      </Dropdown>
-                    </td>
+                    </th>
+                    <th className="py-3.5 pr-4 text-left font-semibold text-slate-700">Company</th>
+                    <th className="py-3.5 pr-4 text-left font-semibold text-slate-700">Workspace</th>
+                    <th className="py-3.5 pr-4 text-left font-semibold text-slate-700">Plan</th>
+                    <th className="py-3.5 pr-4 text-left font-semibold text-slate-700">Users</th>
+                    <th className="py-3.5 pr-4 text-left font-semibold text-slate-700">Status</th>
+                    <th className="py-3.5 pr-4 text-left font-semibold text-slate-700">Last Login</th>
+                    <th className="py-3.5 pr-4 text-left font-semibold text-slate-700">Registered</th>
+                    <th className="py-3.5 w-12 text-right" />
                   </tr>
-                ))
-              )}
-            </tbody>
-          </table>
-        </div>
+                </thead>
+                <tbody className="divide-y divide-slate-100/80">
+                  {companies.length === 0 ? (
+                    <tr>
+                      <td colSpan={9} className="py-10 text-center text-slate-400 font-medium">
+                        {search || activeTab !== "All"
+                          ? "No companies found matching your filters."
+                          : "No companies yet. Add your first company to get started."}
+                      </td>
+                    </tr>
+                  ) : (
+                    companies.map((company) => {
+                      const id = company.companyId ?? "";
+                      return (
+                        <tr key={id} className="hover:bg-slate-50/60 transition-colors">
+                          <td className="py-4 pr-4">
+                            <input
+                              type="checkbox"
+                              checked={selectedIds.includes(id)}
+                              onChange={() => toggleRow(id)}
+                              aria-label={`Select ${company.companyName}`}
+                              className="h-4 w-4 rounded border-slate-200 accent-[#37AADF] cursor-pointer"
+                            />
+                          </td>
+                          <td className="py-4 pr-4">
+                            <button
+                              type="button"
+                              onClick={() => navigate(`/portal-owner/companies/${id}`)}
+                              className="font-semibold text-slate-700 hover:text-[#37AADF] text-left cursor-pointer"
+                            >
+                              {orDash(company.companyName)}
+                            </button>
+                            {company.companyCode && (
+                              <div className="flex items-center gap-1.5 text-[11px] text-slate-400 mt-0.5">
+                                <span>ID: {company.companyCode}</span>
+                                <button
+                                  type="button"
+                                  onClick={() => handleCopyId(company.companyCode!)}
+                                  className="text-[#37AADF] hover:opacity-80 cursor-pointer"
+                                  title="Copy Company ID"
+                                >
+                                  <Copy size={11} />
+                                </button>
+                              </div>
+                            )}
+                          </td>
+                          <td className="py-4 pr-4 text-slate-600">{orDash(company.workspaceSlug)}</td>
+                          <td className="py-4 pr-4 text-slate-600">{orDash(company.planName ?? company.planType)}</td>
+                          <td className="py-4 pr-4 text-slate-600">{company.userCount ?? 0}</td>
+                          <td className="py-4 pr-4">
+                            {company.status && (
+                              <div className="inline-flex items-center gap-2">
+                                <span className={`h-2 w-2 rounded-full ${STATUS_DOT[company.status]}`} />
+                                <span className="text-slate-600 font-medium">{company.status}</span>
+                              </div>
+                            )}
+                          </td>
+                          <td className="py-4 pr-4 text-slate-500">{formatRelative(company.lastLoginAt)}</td>
+                          <td className="py-4 pr-4 text-slate-500">{formatDate(company.registeredAt)}</td>
+                          <td className="py-4 text-right">
+                            <Dropdown
+                              align="right"
+                              menuClassName="w-44 shadow-lg border border-slate-100"
+                              trigger={
+                                <button
+                                  type="button"
+                                  className="h-8 w-8 rounded-full bg-[#F4F6F9] hover:bg-slate-200/70 flex items-center justify-center text-slate-500 transition-colors cursor-pointer ml-auto"
+                                  aria-label={`Actions for ${company.companyName}`}
+                                >
+                                  <MoreVertical size={15} />
+                                </button>
+                              }
+                            >
+                              <DropdownItem
+                                onClick={() => {
+                                  updateCompany.reset();
+                                  setEditingId(id);
+                                  setIsAddOpen(true);
+                                }}
+                              >
+                                Edit
+                              </DropdownItem>
+                              <DropdownItem onClick={() => navigate(`/portal-owner/companies/${id}`)}>
+                                View details
+                              </DropdownItem>
+                              {canReinstate(company.status) ? (
+                                <DropdownItem onClick={() => handleReinstate(company)}>Reinstate</DropdownItem>
+                              ) : (
+                                <DropdownItem onClick={() => setSuspendTarget(refOf(company))}>Suspend</DropdownItem>
+                              )}
+                              <DropdownItem onClick={() => setInvoiceTarget({ companyId: id })}>
+                                View invoice
+                              </DropdownItem>
+                              <DropdownItem onClick={() => handleResetPassword(company)}>Reset password</DropdownItem>
+                            </Dropdown>
+                          </td>
+                        </tr>
+                      );
+                    })
+                  )}
+                </tbody>
+              </table>
+            </div>
 
-        {/* Footer / Pagination */}
-        <div className="flex flex-col sm:flex-row items-center justify-between gap-4 pt-5 mt-2 border-t border-slate-100/80 text-[12.5px]">
-          <p className="font-semibold text-slate-600">
-            Showing {startEntry} to {endEntry} of {filteredCompanies.length}{" "}
-            entries
-          </p>
-
-          <div className="flex items-center gap-1.5">
-            <button
-              type="button"
-              disabled={safePage >= totalPages}
-              onClick={() => setCurrentPage((p) => Math.min(totalPages, p + 1))}
-              className="px-3.5 py-1.5 rounded-lg bg-[#F4F6F9] text-slate-600 font-semibold text-[12px] hover:bg-slate-200/70 disabled:opacity-50 disabled:cursor-not-allowed cursor-pointer"
-            >
-              Next
-            </button>
-
-            {Array.from({ length: totalPages }, (_, idx) => idx + 1).map(
-              (page) => (
-                <button
-                  key={page}
-                  type="button"
-                  onClick={() => setCurrentPage(page)}
-                  className={`h-8 w-8 rounded-lg font-bold text-[12px] transition-colors cursor-pointer ${
-                    page === safePage
-                      ? "bg-[#37AADF] text-white"
-                      : "bg-[#F4F6F9] text-slate-600 hover:bg-slate-200/70"
-                  }`}
-                >
-                  {page}
-                </button>
-              )
-            )}
-
-            <button
-              type="button"
-              disabled={safePage <= 1}
-              onClick={() => setCurrentPage((p) => Math.max(1, p - 1))}
-              className="px-3.5 py-1.5 rounded-lg bg-[#F4F6F9] text-slate-600 font-semibold text-[12px] hover:bg-slate-200/70 disabled:opacity-50 disabled:cursor-not-allowed cursor-pointer"
-            >
-              Previous
-            </button>
-          </div>
-        </div>
+            <Pagination
+              page={list?.pageNumber ?? currentPage}
+              pageSize={list?.pageSize ?? PAGE_SIZE}
+              totalRecords={list?.totalRecords ?? 0}
+              totalPages={list?.totalPages ?? 1}
+              onPageChange={setCurrentPage}
+            />
+          </>
+        )}
       </div>
 
       {/* Modals */}
-      <AddCompanyModal
-        isOpen={isAddEditOpen}
-        onClose={() => {
-          setIsAddEditOpen(false);
-          setEditingCompany(null);
-        }}
-        onSubmit={handleAddOrEditSubmit}
-        initialCompany={editingCompany}
-      />
+      {isAddOpen && (
+        isEditLoading ? (
+          <AddCompanyLoading onClose={closeAddEdit} />
+        ) : editingId && editingQuery.isError ? (
+          <AddCompanyLoading onClose={closeAddEdit} error={editingQuery.error} onRetry={() => editingQuery.refetch()} />
+        ) : (
+          <AddCompanyModal
+            key={editingId ?? "new"}
+            isOpen
+            onClose={closeAddEdit}
+            onSubmit={handleAddOrEditSubmit}
+            initialValues={editingId && editingQuery.data ? formFromCompany(editingQuery.data) : null}
+            isSubmitting={createCompany.isPending || updateCompany.isPending}
+            submitError={submitError ? errorMessage(submitError, "Couldn't save the company") : null}
+          />
+        )
+      )}
 
       <CompanyCreatedModal
         isOpen={Boolean(createdCompany)}
         onClose={() => setCreatedCompany(null)}
         company={createdCompany}
-        tempPassword={tempPassword}
         onSendInvoice={() => {
           const target = createdCompany;
           setCreatedCompany(null);
-          setInvoiceCompany(target);
+          if (target?.companyGuid) {
+            setInvoiceTarget({ companyId: target.companyGuid, invoiceId: target.invoiceId });
+          }
         }}
       />
 
       <CompanyInvoiceModal
-        isOpen={Boolean(invoiceCompany)}
-        onClose={() => setInvoiceCompany(null)}
-        company={invoiceCompany}
-      />
-
-      <ViewCompanyDetailsModal
-        isOpen={Boolean(viewCompany)}
-        onClose={() => setViewCompany(null)}
-        company={viewCompany}
+        isOpen={Boolean(invoiceTarget)}
+        onClose={() => setInvoiceTarget(null)}
+        companyId={invoiceTarget?.companyId ?? null}
+        invoiceId={invoiceTarget?.invoiceId}
       />
 
       <SuspendCompanyModal
-        isOpen={Boolean(suspendCompany)}
-        onClose={() => setSuspendCompany(null)}
-        company={suspendCompany}
+        key={suspendTarget?.id ?? "none"}
+        isOpen={Boolean(suspendTarget)}
+        onClose={() => setSuspendTarget(null)}
+        company={suspendTarget}
         onConfirm={handleConfirmSuspend}
+        isSubmitting={suspendCompany.isPending}
       />
     </div>
   );
 }
 
+/** Stand-in for the edit modal while the company's full details load. */
+function AddCompanyLoading({
+  onClose,
+  error,
+  onRetry,
+}: {
+  onClose: () => void;
+  error?: unknown;
+  onRetry?: () => void;
+}) {
+  return (
+    <Modal isOpen onClose={onClose} width="xl">
+      {error ? <ErrorBlock error={error} onRetry={onRetry} /> : <LoadingBlock label="Loading company…" />}
+    </Modal>
+  );
+}

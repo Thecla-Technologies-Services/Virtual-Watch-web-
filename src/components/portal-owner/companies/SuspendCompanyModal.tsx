@@ -1,36 +1,34 @@
-import { useState, useEffect } from "react";
+import { useState } from "react";
 import { Modal } from "@/components/ui/Modal";
-import { AlertTriangle, ChevronDown } from "lucide-react";
-import type { Company } from "./types";
+import { AlertTriangle, ChevronDown, Loader2 } from "lucide-react";
+import type { SuspensionReason } from "@/services/portal-owner";
+import { SUSPENSION_REASONS, type CompanyRef } from "./types";
 
 interface SuspendCompanyModalProps {
   isOpen: boolean;
   onClose: () => void;
-  company: Company | null;
-  onConfirm: (companyId: string, reason: string, notes: string) => void;
+  company: CompanyRef | null;
+  onConfirm: (companyId: string, reason: SuspensionReason, notes: string) => void;
+  isSubmitting?: boolean;
 }
 
+/** Remount (change key) to reset the form between companies. */
 export function SuspendCompanyModal({
   isOpen,
   onClose,
   company,
   onConfirm,
+  isSubmitting = false,
 }: SuspendCompanyModalProps) {
-  const [reason, setReason] = useState("");
+  const [reason, setReason] = useState<SuspensionReason | "">("");
   const [notes, setNotes] = useState("");
-
-  useEffect(() => {
-    if (isOpen) {
-      setReason("");
-      setNotes("");
-    }
-  }, [isOpen]);
 
   if (!company) return null;
 
   const handleSubmit = (e: React.FormEvent) => {
     e.preventDefault();
-    onConfirm(company.id, reason, notes);
+    if (!reason || isSubmitting) return;
+    onConfirm(company.id, reason, notes.trim());
   };
 
   return (
@@ -66,17 +64,15 @@ export function SuspendCompanyModal({
               <select
                 required
                 value={reason}
-                onChange={(e) => setReason(e.target.value)}
+                onChange={(e) => setReason(e.target.value as SuspensionReason)}
                 className="w-full h-10 appearance-none rounded-full border border-slate-200 bg-white px-4 pr-9 text-[13px] text-slate-700 focus:outline-none focus:border-[#37AADF] focus:ring-2 focus:ring-[#37AADF]/15 cursor-pointer"
               >
                 <option value="">Select</option>
-                <option value="Non-payment / Overdue invoice">
-                  Non-payment / Overdue invoice
-                </option>
-                <option value="Policy violation">Policy violation</option>
-                <option value="Security concern">Security concern</option>
-                <option value="Requested by client">Requested by client</option>
-                <option value="Other">Other</option>
+                {SUSPENSION_REASONS.map((r) => (
+                  <option key={r.value} value={r.value}>
+                    {r.label}
+                  </option>
+                ))}
               </select>
               <ChevronDown
                 size={15}
@@ -103,8 +99,10 @@ export function SuspendCompanyModal({
           <div className="flex items-center justify-end gap-3 pt-2">
             <button
               type="submit"
-              className="rounded-full bg-[#FDE068] hover:bg-[#FCD34D] text-slate-800 px-6 py-2.5 text-[13px] font-semibold transition-colors cursor-pointer"
+              disabled={isSubmitting}
+              className="inline-flex items-center gap-2 rounded-full bg-[#FDE068] hover:bg-[#FCD34D] disabled:opacity-60 text-slate-800 px-6 py-2.5 text-[13px] font-semibold transition-colors cursor-pointer"
             >
+              {isSubmitting && <Loader2 size={14} className="animate-spin" />}
               Confirm suspension
             </button>
             <button

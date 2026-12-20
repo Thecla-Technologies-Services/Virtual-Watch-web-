@@ -1,206 +1,174 @@
-export type CompanyStatus = "Active" | "Trial" | "Suspended" | "Expired";
+import type {
+  CompanyIndustry,
+  CompanyStatus,
+  EnterpriseFeature,
+  PortalOwnerCompanyDetailsDto,
+  PortalOwnerCreateCompanyRequestDto,
+  PortalOwnerUpdateCompanyRequestDto,
+  SuspensionReason,
+} from "@/services/portal-owner";
 
-export type SubscriptionPlanId =
-  | "free_trial"
-  | "starter"
-  | "growth"
-  | "business"
-  | "enterprise";
+export type { CompanyStatus };
 
-export interface Company {
+/** The minimum a company modal needs to know about its target. */
+export interface CompanyRef {
   id: string;
-  companyCode: string;
+  name: string;
+}
+
+export const STATUS_DOT: Record<CompanyStatus, string> = {
+  Active: "bg-[#22C55E]",
+  Trial: "bg-[#7C69EF]",
+  Suspended: "bg-[#FFA940]",
+  Expired: "bg-[#FF0E0E]",
+  Inactive: "bg-slate-400",
+};
+
+export const STATUS_PILL: Record<CompanyStatus, string> = {
+  Active: "bg-emerald-50 text-emerald-700",
+  Trial: "bg-purple-50 text-purple-700",
+  Suspended: "bg-amber-50 text-amber-700",
+  Expired: "bg-red-50 text-red-700",
+  Inactive: "bg-slate-100 text-slate-600",
+};
+
+/** Statuses where the primary action is "Reinstate" rather than "Suspend". */
+export function canReinstate(status?: CompanyStatus): boolean {
+  return status === "Suspended" || status === "Inactive" || status === "Expired";
+}
+
+export const INDUSTRY_OPTIONS: { value: CompanyIndustry; label: string }[] = [
+  { value: "DomiciliaryCare", label: "Domiciliary care" },
+  { value: "ResidentialCare", label: "Residential care" },
+  { value: "NursingHome", label: "Nursing home" },
+  { value: "HomeHealthcare", label: "Home healthcare" },
+  { value: "Other", label: "Other" },
+];
+
+export const SUSPENSION_REASONS: { value: SuspensionReason; label: string }[] = [
+  { value: "UnpaidInvoice", label: "Non-payment / Overdue invoice" },
+  { value: "PolicyViolation", label: "Policy violation" },
+  { value: "SecurityConcern", label: "Security concern" },
+  { value: "CustomerRequest", label: "Requested by client" },
+  { value: "Other", label: "Other" },
+];
+
+export const ENTERPRISE_FEATURES: { value: EnterpriseFeature; label: string }[] = [
+  { value: "EverythingInGrowth", label: "Everything in Growth" },
+  { value: "MultipleDepartments", label: "Multiple departments" },
+  { value: "AdvancedAnalytics", label: "Advanced analytics" },
+  { value: "PayrollModule", label: "Payroll module" },
+  { value: "DedicatedSupport", label: "Dedicated support" },
+  { value: "CustomIntegrations", label: "Custom integrations" },
+];
+
+/**
+ * Plan types sent to the API. The spec types planType as a free string; these
+ * match the plan cards from /subscriptions/plans plus the free trial.
+ */
+export type PlanType = "FreeTrial" | "Starter" | "Growth" | "Business" | "Enterprise";
+
+export const ADMIN_ROLES = ["Admin", "Company Admin", "Super Admin"];
+
+export interface CompanyFormData {
   name: string;
   workspace: string;
-  plan: string;
-  planId: SubscriptionPlanId;
-  users: number;
-  activeUsers: number;
-  disabledUsers: number;
-  status: CompanyStatus;
-  lastLogin: string;
-  registered: string;
-  industry: string;
   registrationNumber: string;
+  industry: CompanyIndustry | "";
   contactEmail: string;
   contactPhone: string;
+  website: string;
   address1: string;
-  address2?: string;
+  address2: string;
   postcode: string;
   adminName: string;
   adminEmail: string;
   adminPhone: string;
   adminRole: string;
+  planType: string;
+  enterpriseFeatures: EnterpriseFeature[];
 }
 
-export const INITIAL_COMPANIES: Company[] = [
-  {
-    id: "1",
-    companyCode: "VWAKHDNG12",
-    name: "ABC Homecare",
-    workspace: "meridian",
-    plan: "Enterprise",
-    planId: "enterprise",
-    users: 48,
-    activeUsers: 41,
-    disabledUsers: 7,
-    status: "Active",
-    lastLogin: "2 hours ago",
-    registered: "Mar 12, 2024",
-    industry: "Healthcare",
-    registrationNumber: "REG-2024-001",
-    contactEmail: "maria@abccare.co",
-    contactPhone: "+27 21 555 0100",
-    address1: "12 Cardy Drive, Vic Town, 8001",
-    postcode: "8001",
-    adminName: "Maria Oche",
-    adminEmail: "maria@mira.co",
-    adminPhone: "+27 82 000 0000",
-    adminRole: "Admin",
-  },
-  {
-    id: "2",
-    companyCode: "VWKlnycms24",
-    name: "Quantum Retail Group",
-    workspace: "quantum-retail",
-    plan: "Professional",
-    planId: "growth",
-    users: 23,
-    activeUsers: 21,
-    disabledUsers: 2,
-    status: "Active",
-    lastLogin: "1 day ago",
-    registered: "Apr 5, 2024",
-    industry: "Retail",
-    registrationNumber: "REG-2024-014",
-    contactEmail: "james@quantumretail.co",
-    contactPhone: "+27 11 555 0142",
-    address1: "45 Sandton City, Johannesburg, 2196",
-    postcode: "2196",
-    adminName: "James Okafor",
-    adminEmail: "james@quantumretail.co",
-    adminPhone: "+27 82 441 0091",
-    adminRole: "Admin",
-  },
-  {
-    id: "3",
-    companyCode: "VWKlnycms24",
-    name: "NordTech Solutions",
-    workspace: "nordtech",
-    plan: "Starter",
-    planId: "starter",
-    users: 8,
-    activeUsers: 8,
-    disabledUsers: 0,
-    status: "Trial",
-    lastLogin: "3 hours ago",
-    registered: "Jun 18, 2024",
-    industry: "Technology",
-    registrationNumber: "REG-2024-089",
-    contactEmail: "lena@nordtech.io",
-    contactPhone: "+46 8 555 0199",
-    address1: "88 Sveavagen, Stockholm",
-    postcode: "11350",
-    adminName: "Lena Müller",
-    adminEmail: "lena@nordtech.io",
-    adminPhone: "+46 70 123 4567",
-    adminRole: "Admin",
-  },
-  {
-    id: "4",
-    companyCode: "VWKlnycms24",
-    name: "Apex Logistics",
-    workspace: "apex-logistics",
-    plan: "Professional",
-    planId: "growth",
-    users: 31,
-    activeUsers: 25,
-    disabledUsers: 6,
-    status: "Suspended",
-    lastLogin: "12 days ago",
-    registered: "Jan 22, 2024",
-    industry: "Logistics",
-    registrationNumber: "REG-2024-004",
-    contactEmail: "marcus@apexlogistics.co",
-    contactPhone: "+44 20 7946 0192",
-    address1: "19 Docklands Way, London",
-    postcode: "E14 5AB",
-    adminName: "Marcus Webb",
-    adminEmail: "marcus@apexlogistics.co",
-    adminPhone: "+44 77 0090 0123",
-    adminRole: "Admin",
-  },
-  {
-    id: "5",
-    companyCode: "VWKlnycms24",
-    name: "Bluewave Financial",
-    workspace: "bluewave-fin",
-    plan: "Enterprise",
-    planId: "enterprise",
-    users: 112,
-    activeUsers: 108,
-    disabledUsers: 4,
-    status: "Active",
-    lastLogin: "5 minutes ago",
-    registered: "Nov 3, 2023",
-    industry: "Finance",
-    registrationNumber: "REG-2023-112",
-    contactEmail: "priya@bluewave.fin",
-    contactPhone: "+44 20 7946 0881",
-    address1: "100 Bishopsgate, London",
-    postcode: "EC2N 4AG",
-    adminName: "Priya Nair",
-    adminEmail: "priya@bluewave.fin",
-    adminPhone: "+44 77 0090 0881",
-    adminRole: "Admin",
-  },
-  {
-    id: "6",
-    companyCode: "VWKlnycms24",
-    name: "Cedarwood Health",
-    workspace: "cedarwood-h",
-    plan: "Starter",
-    planId: "starter",
-    users: 14,
-    activeUsers: 10,
-    disabledUsers: 4,
-    status: "Expired",
-    lastLogin: "5 minutes ago",
-    registered: "Feb 14, 2024",
-    industry: "Healthcare",
-    registrationNumber: "REG-2024-028",
-    contactEmail: "tom@cedarwoodhealth.co.uk",
-    contactPhone: "+44 161 555 0140",
-    address1: "7 Cedarwood Lane, Manchester",
-    postcode: "M1 2WD",
-    adminName: "Tom Briggs",
-    adminEmail: "tom@cedarwoodhealth.co.uk",
-    adminPhone: "+44 77 0090 0442",
-    adminRole: "Admin",
-  },
-  {
-    id: "7",
-    companyCode: "VWKlnycms24",
-    name: "Ironclad Security",
-    workspace: "ironclad-sec",
-    plan: "Enterprise",
-    planId: "enterprise",
-    users: 67,
-    activeUsers: 64,
-    disabledUsers: 3,
-    status: "Active",
-    lastLogin: "5 minutes ago",
-    registered: "Sep 8, 2023",
-    industry: "Security",
-    registrationNumber: "REG-2023-076",
-    contactEmail: "aiko@ironcladsec.io",
-    contactPhone: "+1 415 555 0134",
-    address1: "500 Market St, San Francisco",
-    postcode: "94105",
-    adminName: "Aiko Tanaka",
-    adminEmail: "aiko@ironcladsec.io",
-    adminPhone: "+1 415 555 0199",
-    adminRole: "Admin",
-  },
-];
+export const EMPTY_COMPANY_FORM: CompanyFormData = {
+  name: "",
+  workspace: "",
+  registrationNumber: "",
+  industry: "",
+  contactEmail: "",
+  contactPhone: "",
+  website: "",
+  address1: "",
+  address2: "",
+  postcode: "",
+  adminName: "",
+  adminEmail: "",
+  adminPhone: "",
+  adminRole: "",
+  planType: "Growth",
+  enterpriseFeatures: [],
+};
 
+const blankToNull = (v: string) => (v.trim() === "" ? null : v.trim());
+
+const isIndustry = (v?: string | null): v is CompanyIndustry =>
+  INDUSTRY_OPTIONS.some((o) => o.value === v);
+
+const isFeature = (v: string): v is EnterpriseFeature => ENTERPRISE_FEATURES.some((o) => o.value === v);
+
+export function formFromCompany(c: PortalOwnerCompanyDetailsDto): CompanyFormData {
+  return {
+    name: c.companyName ?? "",
+    workspace: c.workspaceSlug ?? "",
+    registrationNumber: c.registrationNumber ?? "",
+    industry: isIndustry(c.industry) ? c.industry : "",
+    contactEmail: c.contactEmail ?? "",
+    contactPhone: c.contactPhone ?? "",
+    website: c.website ?? "",
+    address1: c.billingAddress ?? "",
+    address2: c.billingAddress2 ?? "",
+    postcode: c.postcode ?? "",
+    adminName: c.primaryAdminName ?? "",
+    adminEmail: c.primaryAdminEmail ?? "",
+    adminPhone: c.primaryAdminPhone ?? "",
+    adminRole: "",
+    planType: c.planType ?? "Growth",
+    enterpriseFeatures: (c.customFeatures ?? []).filter(isFeature),
+  };
+}
+
+export function createRequestFromForm(f: CompanyFormData): PortalOwnerCreateCompanyRequestDto {
+  return {
+    companyName: f.name.trim(),
+    workspaceName: f.workspace.trim(),
+    businessRegistrationNumber: blankToNull(f.registrationNumber),
+    industry: f.industry || "Other",
+    contactEmail: blankToNull(f.contactEmail),
+    contactPhone: blankToNull(f.contactPhone),
+    website: blankToNull(f.website),
+    address1: blankToNull(f.address1),
+    address2: blankToNull(f.address2),
+    postcode: blankToNull(f.postcode),
+    adminFullName: f.adminName.trim(),
+    adminEmail: f.adminEmail.trim(),
+    adminPhone: blankToNull(f.adminPhone),
+    adminRole: blankToNull(f.adminRole),
+    planType: f.planType,
+    customFeatures: f.planType === "Enterprise" ? f.enterpriseFeatures : null,
+  };
+}
+
+export function updateRequestFromForm(f: CompanyFormData): PortalOwnerUpdateCompanyRequestDto {
+  return {
+    companyName: f.name.trim(),
+    businessRegistrationNumber: blankToNull(f.registrationNumber),
+    industry: f.industry || "Other",
+    contactEmail: blankToNull(f.contactEmail),
+    contactPhone: blankToNull(f.contactPhone),
+    website: blankToNull(f.website),
+    address1: blankToNull(f.address1),
+    address2: blankToNull(f.address2),
+    postcode: blankToNull(f.postcode),
+    planType: f.planType,
+    customFeatures: f.planType === "Enterprise" ? f.enterpriseFeatures : null,
+  };
+}

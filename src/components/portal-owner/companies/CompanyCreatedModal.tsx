@@ -2,13 +2,12 @@ import { useState } from "react";
 import { useNavigate } from "react-router-dom";
 import { Modal } from "@/components/ui/Modal";
 import { Check, AlertTriangle, Copy, ChevronRight } from "lucide-react";
-import type { Company } from "./types";
+import type { PortalOwnerCompanyCreatedResponseDto } from "@/services/portal-owner";
 
 interface CompanyCreatedModalProps {
   isOpen: boolean;
   onClose: () => void;
-  company: Company | null;
-  tempPassword: string;
+  company: PortalOwnerCompanyCreatedResponseDto | null;
   onSendInvoice: () => void;
 }
 
@@ -16,7 +15,6 @@ export function CompanyCreatedModal({
   isOpen,
   onClose,
   company,
-  tempPassword,
   onSendInvoice,
 }: CompanyCreatedModalProps) {
   const navigate = useNavigate();
@@ -24,7 +22,10 @@ export function CompanyCreatedModal({
 
   if (!company) return null;
 
-  const loginUrl = `app.virtualwatch.co.uk/${company.workspace}`;
+  const loginUrl = company.loginUrl ?? "";
+  const adminEmail = company.adminEmail ?? "";
+  const tempPassword = company.temporaryPassword ?? "";
+  const companyCode = company.companyId ?? "";
 
   const handleCopy = (field: string, value: string) => {
     navigator.clipboard?.writeText(value);
@@ -48,9 +49,10 @@ export function CompanyCreatedModal({
             <Check size={22} strokeWidth={2.8} />
           </div>
           <p className="text-[13px] text-slate-600 max-w-md leading-relaxed">
-            <span className="font-bold text-slate-800">{company.name}</span> is
-            now active on the {company.plan} plan. Credentials have been
-            generated for {company.adminName}.
+            <span className="font-bold text-slate-800">{company.companyName}</span> is
+            now {company.status === "Trial" ? "on a trial of" : "active on"} the{" "}
+            {company.planName ?? company.planType} plan. Credentials have been
+            generated for {company.adminFullName}.
           </p>
         </div>
 
@@ -64,10 +66,10 @@ export function CompanyCreatedModal({
             <span className="text-slate-400">Username (Email)</span>
             <button
               type="button"
-              onClick={() => handleCopy("email", company.adminEmail)}
+              onClick={() => handleCopy("email", adminEmail)}
               className="inline-flex items-center gap-1.5 font-semibold text-slate-700 hover:text-slate-900 cursor-pointer"
             >
-              <span>{company.adminEmail}</span>
+              <span>{adminEmail}</span>
               <ChevronRight size={14} className="text-slate-400" />
             </button>
           </div>
@@ -100,10 +102,10 @@ export function CompanyCreatedModal({
             <span className="text-slate-400">Company Id</span>
             <button
               type="button"
-              onClick={() => handleCopy("code", company.companyCode)}
+              onClick={() => handleCopy("code", companyCode)}
               className="inline-flex items-center gap-1.5 font-semibold text-slate-700 hover:text-slate-900 cursor-pointer"
             >
-              <span>{company.companyCode}</span>
+              <span>{companyCode}</span>
               <Copy size={13} className="text-slate-400" />
             </button>
           </div>
@@ -122,10 +124,22 @@ export function CompanyCreatedModal({
             className="text-slate-700 shrink-0 mt-0.5"
           />
           <span>
-            A welcome email with these credentials and setup instructions has
-            been sent to{" "}
-            <span className="font-semibold">{company.adminEmail}</span> and an
-            invoice has been generated for this company
+            {company.welcomeEmailSent ? (
+              <>
+                A welcome email with these credentials and setup instructions
+                has been sent to{" "}
+                <span className="font-semibold">{adminEmail}</span>
+              </>
+            ) : (
+              <>
+                The welcome email to{" "}
+                <span className="font-semibold">{adminEmail}</span> could not be
+                sent. Share these credentials with the admin directly
+              </>
+            )}
+            {company.invoiceNumber
+              ? ` and invoice ${company.invoiceNumber} has been generated for this company.`
+              : "."}
           </span>
         </div>
 

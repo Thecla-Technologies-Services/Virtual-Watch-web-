@@ -6,19 +6,42 @@ import type { PlatformUser } from "./types";
 interface ResetPasswordModalProps {
   isOpen: boolean;
   onClose: () => void;
-  user: PlatformUser | null;
+  user: Pick<PlatformUser, "email"> | null;
+  /** Sends the reset link. Without it the modal only simulates sending. */
+  onConfirm?: () => Promise<unknown>;
 }
 
 export function ResetPasswordModal({
   isOpen,
   onClose,
   user,
+  onConfirm,
 }: ResetPasswordModalProps) {
   const [sent, setSent] = useState(false);
+  const [sending, setSending] = useState(false);
+  const [error, setError] = useState<string | null>(null);
+
+  const handleSend = async () => {
+    if (!onConfirm) {
+      setSent(true);
+      return;
+    }
+    setSending(true);
+    setError(null);
+    try {
+      await onConfirm();
+      setSent(true);
+    } catch (err) {
+      setError(err instanceof Error && err.message ? err.message : "Couldn't send the reset link.");
+    } finally {
+      setSending(false);
+    }
+  };
 
   useEffect(() => {
     if (isOpen) {
       setSent(false);
+      setError(null);
     }
   }, [isOpen]);
 
@@ -45,15 +68,19 @@ export function ResetPasswordModal({
                 Send a password reset link to{" "}
                 <span className="font-bold text-slate-800">{user.email}</span>?
               </p>
+              {error && (
+                <p className="rounded-xl bg-red-50 px-3.5 py-2 text-[12px] font-medium text-red-600">{error}</p>
+              )}
             </div>
 
             <div className="flex items-center justify-end gap-3 pt-3">
               <button
                 type="button"
-                onClick={() => setSent(true)}
-                className="rounded-full bg-[#37AADF] hover:bg-[#2F99CA] text-white px-6 py-2.5 text-[13px] font-semibold transition-colors cursor-pointer"
+                onClick={handleSend}
+                disabled={sending}
+                className="rounded-full bg-[#37AADF] hover:bg-[#2F99CA] disabled:opacity-60 text-white px-6 py-2.5 text-[13px] font-semibold transition-colors cursor-pointer"
               >
-                Send reset link
+                {sending ? "Sending…" : "Send reset link"}
               </button>
               <button
                 type="button"

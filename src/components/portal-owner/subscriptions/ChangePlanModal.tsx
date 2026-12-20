@@ -7,7 +7,11 @@ interface ChangePlanModalProps {
   onClose: () => void;
   subscription: CompanySubscription | null;
   plans: SubscriptionPlan[];
-  onConfirm: (subscriptionId: string, newPlan: SubscriptionPlan) => void;
+  onConfirm: (
+    subscriptionId: string,
+    newPlan: SubscriptionPlan,
+    details: { effectiveDate: string | null; notes: string | null },
+  ) => void;
 }
 
 export function ChangePlanModal({
@@ -35,7 +39,10 @@ export function ChangePlanModal({
     e.preventDefault();
     const chosen = plans.find((p) => p.name === selectedPlanName) ?? plans[0];
     if (chosen) {
-      onConfirm(subscription.id, chosen);
+      onConfirm(subscription.id, chosen, {
+        effectiveDate: effectiveDate || null,
+        notes: notes.trim() || null,
+      });
     }
     onClose();
   };
