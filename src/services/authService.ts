@@ -12,6 +12,7 @@ import type {
 export const authService = {
   login: (data: LoginRequestDto) =>
     apiClient<ApiResponse>("/api/auth/login", {
+      skipAuthRefresh: true,
       method: "POST",
       body: JSON.stringify(data),
     }),
@@ -36,12 +37,14 @@ export const authService = {
 
   refreshToken: (data: RefreshTokenRequestDto) =>
     apiClient<ApiResponse>("/api/auth/refresh-token", {
+      skipAuthRefresh: true,
       method: "POST",
       body: JSON.stringify(data),
     }),
 
   logout: () =>
     apiClient<ApiResponse>("/api/auth/logout", {
+      skipAuthRefresh: true,
       method: "POST",
     }),
 
